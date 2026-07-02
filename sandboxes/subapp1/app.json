@@ -35,7 +35,14 @@
           "imageWidth": 76
         }
       ],
-      "expo-brownfield"
+      [
+        "expo-brownfield",
+        {
+          "ios": {
+            "multipleFrameworks": true
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
