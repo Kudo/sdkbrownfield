@@ -41,5 +41,8 @@
     "web": "expo start --web",
     "lint": "expo lint"
   },
-  "private": true
+  "private": true,
+  "patchedDependencies": {
+    "expo-brownfield@57.0.2": "patches/expo-brownfield@57.0.2.patch"
+  }
 }

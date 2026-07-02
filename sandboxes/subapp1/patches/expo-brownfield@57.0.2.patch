@@ -1,0 +1,628 @@
+diff --git a/cli/build/utils/mangle.js b/cli/build/utils/mangle.js
+index e090b1ffc05fbf4582dd38de737f48931141fd0a..ffa7fe101c27d3e3c64fc6c527f82e7f5293b221 100644
+--- a/cli/build/utils/mangle.js
++++ b/cli/build/utils/mangle.js
+@@ -7,8 +7,9 @@ exports.__testing = exports.isManglingUpToDate = exports.runMangle = void 0;
+ const spawn_async_1 = __importDefault(require("@expo/spawn-async"));
+ const node_fs_1 = __importDefault(require("node:fs"));
+ const node_path_1 = __importDefault(require("node:path"));
+-const MANGLING_DEFINES_KEY = 'MANGLING_DEFINES';
++const MANGLING_HEADER_KEY = 'MANGLING_HEADER';
+ const MANGLED_SPECS_CHECKSUM_KEY = 'MANGLED_SPECS_CHECKSUM';
++const MANGLING_HEADER_FILE_NAME = 'expo-brownfield-mangle.h';
+ const BUILD_DIR_NAME = 'build';
+ const BUILT_PRODUCTS_SUBDIR = node_path_1.default.join('build', 'Release-iphonesimulator');
+ /**
+@@ -34,6 +35,7 @@ const SWIFT_SYMBOL_PATTERNS = [
+     /_\w+_swiftoverride_/,
+     /_Z\w+swift/,
+     /get_witness_table /,
++    /get_type_metadata /,
+ ];
+ const isSwiftSymbol = (line) => SWIFT_SYMBOL_PATTERNS.some((re) => re.test(line));
+ const LOG_FILE_NAME = 'expo-brownfield-mangle.log';
+@@ -153,8 +155,31 @@ const extractConstants = (lines) => {
+         .filter((line) => !/__copy_helper_block.*/.test(line))
+         .filter((line) => !/__destroy_helper_block.*/.test(line))
+         .map((line) => line.replace(/^.* _/, ''));
+-    return Array.from(new Set([...sConsts, ...tConsts]));
++    // Drop Itanium C++ mangled names (`_Z...`). A preprocessor `#define` only
++    // rewrites identifier tokens that literally appear in source — mangled
++    // names never do, so these defines can never fire. They're inert, and in a
++    // C++-heavy graph (React Native's core) there are tens of thousands of
++    // them, which is what blew the config past the exec() env-size limit.
++    //
++    // Also drop anything with whitespace: some demangled Swift shapes (e.g.
++    // `get_type_metadata 15ExpoModulesCore…`) survive the line-level Swift
++    // filters, and a `#define <name with spaces> …` both is invalid and, since
++    // only the first token is the macro name, collapses many symbols onto one
++    // name — a `-Wmacro-redefined` build error.
++    return Array.from(new Set([...sConsts, ...tConsts])).filter((sym) => !sym.startsWith('_Z') && !/\s/.test(sym));
+ };
++/**
++ * A selector is only safe to rename via a global `#define` when its name is
++ * distinctive enough that it won't collide with an unrelated identifier in the
++ * C++/Objective-C++ code the header gets force-included into. React Native's
++ * `.mm` bridging files use bare lower-case words like `props` and `load`
++ * (`std::atomic::load`) that also happen to be Objective-C selectors — renaming
++ * those breaks compilation. Requiring an uppercase letter or an underscore
++ * keeps camelCase/prefixed selectors (`reactTag`, `sd_extendedObject`) while
++ * dropping the handful of generic single words.
++ */
++const isDistinctiveSelector = (selector) => /[A-Z_]/.test(selector);
++const capitalize = (value) => (value ? value[0].toUpperCase() + value.slice(1) : value);
+ /**
+  * Category selectors are emitted as ` t -[Class(Category) selector]` lines
+  * by `nm`. We skip selectors on classes that are themselves being mangled
+@@ -188,13 +213,28 @@ const extractCategorySelectors = (lines, classes) => {
+ };
+ const prefixSymbols = (prefix, symbols) => symbols.map((sym) => `${sym}=${prefix}${sym}`);
+ /**
+- * Property setter/getter pairs need symmetric handling so that `setFoo:` →
+- * `set<Prefix>Foo:` and `foo` → `<Prefix>foo` both round-trip. Lifted from
+- * `CocoapodsMangle::Defines.prefix_selectors` in the gem.
++ * Turn a set of Objective-C category selectors into `#define`s, handling three
++ * things the naive `name=prefixname` rename gets wrong:
++ *
++ *  1. Property setters. For a property `foo`, the compiler derives the setter
++ *     selector by *capitalizing the first letter* of the property name and
++ *     prepending `set` (`setFoo:`). Once `foo` is renamed to `<prefix>foo`, the
++ *     derived setter becomes `setSet<prefix>Foo:`-style — i.e. `set` +
++ *     capitalize(`<prefix>foo`). So `setFoo` must map to `set` +
++ *     `Capitalize(prefix + getter)`, not `set<prefix>foo` (the gem's version,
++ *     which produces a lower-case `s`-after-`set` mismatch and fails to compile
++ *     any explicit `[obj setFoo:…]` call).
++ *  2. Backing ivars. `@property foo` synthesizes an ivar `_foo`; renaming the
++ *     property to `<prefix>foo` makes the ivar `_<prefix>foo`. Code that touches
++ *     the ivar directly (`_reactSubviews`) needs a matching `_foo=_<prefix>foo`
++ *     rename or it references an ivar that no longer exists.
++ *  3. Distinctiveness. Generic single-word selectors are dropped as a pair with
++ *     their setter so a property is either fully renamed or not at all.
+  */
+ const prefixSelectors = (prefix, selectors) => {
+     const remaining = new Set(selectors);
+     const defines = [];
++    const ivarNames = [];
+     const setters = selectors.filter((sel) => /^set[A-Z]/.test(sel));
+     for (const setter of setters) {
+         const upperGetter = setter.slice(3);
+@@ -208,23 +248,51 @@ const prefixSelectors = (prefix, selectors) => {
+         }
+         remaining.delete(setter);
+         remaining.delete(getter);
+-        defines.push(`${setter}=set${prefix}${getter}`);
+-        defines.push(`${getter}=${prefix}${getter}`);
++        // Drop the whole property when its name isn't distinctive, so the getter
++        // and setter never disagree about whether they were renamed.
++        if (!isDistinctiveSelector(getter)) {
++            continue;
++        }
++        const mangledGetter = `${prefix}${getter}`;
++        defines.push(`${getter}=${mangledGetter}`);
++        defines.push(`${setter}=set${capitalize(mangledGetter)}`);
++        ivarNames.push(getter);
+     }
+-    defines.push(...prefixSymbols(prefix, Array.from(remaining)));
++    const plain = Array.from(remaining).filter(isDistinctiveSelector);
++    defines.push(...prefixSymbols(prefix, plain));
++    // A plain getter-shaped selector may also back an ivar; setters never do.
++    ivarNames.push(...plain.filter((sel) => !/^set[A-Z]/.test(sel)));
++    defines.push(...ivarNames.map((name) => `_${name}=_${prefix}${name}`));
+     return defines;
+ };
+ const buildManglingDefines = async (prefix, binaries) => {
+     const allSymbolsGU = await runNm(binaries, '-gU');
+     const allSymbolsU = await runNm(binaries, '-U');
+     const classes = extractClasses(allSymbolsGU);
+-    const constants = extractConstants(allSymbolsGU);
+     const categorySelectors = extractCategorySelectors(allSymbolsU, classes);
+-    return [
+-        ...prefixSymbols(prefix, classes),
+-        ...prefixSymbols(prefix, constants),
+-        ...prefixSelectors(prefix, categorySelectors),
+-    ];
++    // Only Objective-C selectors are mangled. Two other symbol kinds were tried
++    // and can't work via a preprocessor `#define` in a Swift + clang-modules
++    // React Native / Expo graph:
++    //
++    //   - C/C++ symbols (e.g. Yoga's `YGConfigNew`): the declaration arrives
++    //     through a clang module, and `-include` prefix headers don't propagate
++    //     into a module's build context, so the call site is renamed but the
++    //     declaration isn't -> "call to undeclared function".
++    //   - Objective-C class names (`_OBJC_CLASS_$_RCTView`): these are *link*
++    //     symbols. The definition is compiled textually (so `-include` renames
++    //     it), but nearly every reference comes from Swift (whose source can't
++    //     be preprocessor-rewritten) or across a module boundary, keeping the
++    //     original name -> "Undefined symbol _OBJC_CLASS_$_RCTView" at link.
++    //
++    // Selectors are message-send names, not link symbols, and every source that
++    // uses them receives the same `-include`, so renaming them consistently
++    // can't produce an undeclared/undefined-symbol failure. `classes` is still
++    // extracted so extractCategorySelectors can skip categories on them, but no
++    // class defines are emitted.
++    return {
++        constantDefines: [],
++        objcDefines: prefixSelectors(prefix, categorySelectors),
++    };
+ };
+ /** Read the existing xcconfig (if any) and return its `MANGLED_SPECS_CHECKSUM` value. */
+ const readExistingChecksum = (xcconfigPath) => {
+@@ -235,23 +303,67 @@ const readExistingChecksum = (xcconfigPath) => {
+     const match = new RegExp(`^${MANGLED_SPECS_CHECKSUM_KEY}\\s*=\\s*(\\S+)`, 'm').exec(contents);
+     return match?.[1] ?? null;
+ };
+-const writeManglingXcconfig = (xcconfigPath, defines, specsChecksum) => {
++/**
++ * Render the renames as `#define OLD NEW` lines in a plain header rather than as
++ * `-D` flags on `GCC_PREPROCESSOR_DEFINITIONS`. Xcode exports every build
++ * setting verbatim into the environment of each script-phase `/bin/sh -c …`, so
++ * a large defines list (megabytes, in a big pod graph) overflows the kernel's
++ * combined argv+envp limit (`sysctl kern.argmax`, 1 MB) and *any* mangled target
++ * with a script phase fails with "unable to spawn process '/bin/sh' (Argument
++ * list too long)". A force-included header sidesteps that entirely — the
++ * command line only ever carries one short `-include <path>` flag.
++ *
++ * The Objective-C renames (classes, selectors, ivars) are wrapped in `__OBJC__`
++ * so they apply to `.m`/`.mm` but never to pure C/C++ translation units, whose
++ * identifiers (`std::atomic::load`, folly/hermes internals) must be left alone.
++ */
++const buildManglingHeader = (constantDefines, objcDefines) => {
++    const toLines = (defines) => defines
++        .map((define) => {
++        const separator = define.indexOf('=');
++        return `#define ${define.slice(0, separator)} ${define.slice(separator + 1)}`;
++    })
++        .join('\n');
++    return `// This file is automatically generated by expo-brownfield any time the
++// pod dependency graph changes. Commit it alongside Podfile.lock.
++#ifndef EXPO_BROWNFIELD_MANGLE_H
++#define EXPO_BROWNFIELD_MANGLE_H
++
++// C / C++ / Objective-C symbols — renamed in every language for link safety.
++${toLines(constantDefines)}
++
++// Objective-C classes, selectors, and backing ivars. Guarded so pure C/C++
++// translation units are never rewritten.
++#ifdef __OBJC__
++${toLines(objcDefines)}
++#endif
++
++#endif
++`;
++};
++const writeManglingXcconfig = (xcconfigPath, constantDefines, objcDefines, specsChecksum) => {
++    // Write the header to the sandbox root (the `Pods` dir), whose path has no
++    // spaces, so the `-include` flag needs no fragile shell quoting — unlike the
++    // xcconfig's own "Target Support Files" directory.
++    const headerPath = node_path_1.default.join(node_path_1.default.dirname(node_path_1.default.dirname(xcconfigPath)), MANGLING_HEADER_FILE_NAME);
+     const contents = `// This config file is automatically generated by expo-brownfield any time the
+ // pod dependency graph changes. Commit it alongside Podfile.lock.
+ 
+-${MANGLING_DEFINES_KEY} = ${defines.join(' ')}
++${MANGLING_HEADER_KEY} = ${headerPath}
+ 
+ // Used to skip rebuilding the mangling defines when the dependency graph hasn't changed.
+ ${MANGLED_SPECS_CHECKSUM_KEY} = ${specsChecksum}
+ `;
+     node_fs_1.default.mkdirSync(node_path_1.default.dirname(xcconfigPath), { recursive: true });
+     node_fs_1.default.writeFileSync(xcconfigPath, contents);
++    node_fs_1.default.writeFileSync(headerPath, buildManglingHeader(constantDefines, objcDefines));
+ };
+ /**
+- * Patch a per-pod xcconfig so it (1) `#include`s our mangling xcconfig and
+- * (2) appends `$(MANGLING_DEFINES)` to its `GCC_PREPROCESSOR_DEFINITIONS`.
+- * The transform is idempotent: re-running on an already-patched file leaves
+- * it unchanged.
++ * Patch a per-pod xcconfig so it (1) `#include`s our mangling xcconfig (which
++ * defines `MANGLING_HEADER`) and (2) force-includes that header via
++ * `OTHER_CFLAGS`. Only C-family flags are touched — matching the original
++ * `GCC_PREPROCESSOR_DEFINITIONS` scope and deliberately leaving Swift's clang
++ * importer alone. Idempotent: re-running on an already-patched file is a no-op.
+  */
+ const patchPodXcconfig = (podXcconfigPath, manglingXcconfigPath) => {
+     if (!node_fs_1.default.existsSync(podXcconfigPath)) {
+@@ -262,12 +374,24 @@ const patchPodXcconfig = (podXcconfigPath, manglingXcconfigPath) => {
+     if (!contents.includes(includeLine)) {
+         contents = `${includeLine}\n${contents}`;
+     }
+-    const definesRefRe = new RegExp(`\\$\\(${MANGLING_DEFINES_KEY}\\)`);
+-    if (!definesRefRe.test(contents)) {
+-        contents = contents.replace(/^(GCC_PREPROCESSOR_DEFINITIONS\s*=\s*[^\n]*)$/m, `$1 $(${MANGLING_DEFINES_KEY})`);
+-    }
++    contents = appendToSetting(contents, 'OTHER_CFLAGS', `-include "$(${MANGLING_HEADER_KEY})"`);
+     node_fs_1.default.writeFileSync(podXcconfigPath, contents);
+ };
++/**
++ * Append `tokens` to an existing `KEY = …` line, or add a fresh
++ * `KEY = $(inherited) tokens` line when the setting isn't present. No-op if the
++ * tokens are already there, so re-running `pod install` stays idempotent.
++ */
++const appendToSetting = (contents, key, tokens) => {
++    if (contents.includes(tokens)) {
++        return contents;
++    }
++    const settingRe = new RegExp(`^(${key}\\s*=\\s*[^\\n]*)$`, 'm');
++    if (settingRe.test(contents)) {
++        return contents.replace(settingRe, `$1 ${tokens}`);
++    }
++    return `${contents}\n${key} = $(inherited) ${tokens}\n`;
++};
+ /**
+  * Entry point invoked by the Ruby shim during `pod install`. Responsibilities:
+  *  1. Build the pod targets to iphonesimulator so we have binaries to scan.
+@@ -280,8 +404,8 @@ const patchPodXcconfig = (podXcconfigPath, manglingXcconfigPath) => {
+ const runMangle = async (context, options) => {
+     const builtProductsDir = await buildPodTargets(context.podsProjectPath, context.podTargetLabels, options);
+     const binaries = findBinariesToMangle(builtProductsDir);
+-    const defines = await buildManglingDefines(context.manglePrefix, binaries);
+-    writeManglingXcconfig(context.xcconfigPath, defines, context.specsChecksum);
++    const { constantDefines, objcDefines } = await buildManglingDefines(context.manglePrefix, binaries);
++    writeManglingXcconfig(context.xcconfigPath, constantDefines, objcDefines, context.specsChecksum);
+     for (const podXcconfig of context.podXcconfigPaths) {
+         patchPodXcconfig(podXcconfig, context.xcconfigPath);
+     }
+@@ -295,5 +419,7 @@ exports.__testing = {
+     extractConstants,
+     extractCategorySelectors,
+     prefixSelectors,
++    isDistinctiveSelector,
++    buildManglingHeader,
+ };
+ //# sourceMappingURL=mangle.js.map
+\ No newline at end of file
+diff --git a/cli/src/utils/mangle.ts b/cli/src/utils/mangle.ts
+index bd9f5a2ea485dd1464d60d262bae5fddd8ae2154..afdeb8019f37ac176f0f7525c5c47932794ae27b 100644
+--- a/cli/src/utils/mangle.ts
++++ b/cli/src/utils/mangle.ts
+@@ -11,8 +11,9 @@ export interface MangleContext {
+   specsChecksum: string;
+ }
+ 
+-const MANGLING_DEFINES_KEY = 'MANGLING_DEFINES';
++const MANGLING_HEADER_KEY = 'MANGLING_HEADER';
+ const MANGLED_SPECS_CHECKSUM_KEY = 'MANGLED_SPECS_CHECKSUM';
++const MANGLING_HEADER_FILE_NAME = 'expo-brownfield-mangle.h';
+ 
+ const BUILD_DIR_NAME = 'build';
+ const BUILT_PRODUCTS_SUBDIR = path.join('build', 'Release-iphonesimulator');
+@@ -40,6 +41,7 @@ const SWIFT_SYMBOL_PATTERNS: RegExp[] = [
+   /_\w+_swiftoverride_/,
+   /_Z\w+swift/,
+   /get_witness_table /,
++  /get_type_metadata /,
+ ];
+ 
+ const isSwiftSymbol = (line: string): boolean => SWIFT_SYMBOL_PATTERNS.some((re) => re.test(line));
+@@ -179,9 +181,37 @@ const extractConstants = (lines: string[]): string[] => {
+     .filter((line) => !/__destroy_helper_block.*/.test(line))
+     .map((line) => line.replace(/^.* _/, ''));
+ 
+-  return Array.from(new Set([...sConsts, ...tConsts]));
++  // Drop Itanium C++ mangled names (`_Z...`). A preprocessor `#define` only
++  // rewrites identifier tokens that literally appear in source — mangled names
++  // never do, so these defines can never fire. They're inert, and in a
++  // C++-heavy graph (React Native's core) there are tens of thousands of them,
++  // which is what blew the config past the exec() env-size limit.
++  //
++  // Also drop anything with whitespace: some demangled Swift shapes (e.g.
++  // `get_type_metadata 15ExpoModulesCore…`) survive the line-level Swift
++  // filters, and a `#define <name with spaces> …` both is invalid and, since
++  // only the first token is the macro name, collapses many symbols onto one
++  // name — a `-Wmacro-redefined` build error.
++  return Array.from(new Set([...sConsts, ...tConsts])).filter(
++    (sym) => !sym.startsWith('_Z') && !/\s/.test(sym)
++  );
+ };
+ 
++/**
++ * A selector is only safe to rename via a global `#define` when its name is
++ * distinctive enough that it won't collide with an unrelated identifier in the
++ * C++/Objective-C++ code the header gets force-included into. React Native's
++ * `.mm` bridging files use bare lower-case words like `props` and `load`
++ * (`std::atomic::load`) that also happen to be Objective-C selectors — renaming
++ * those breaks compilation. Requiring an uppercase letter or an underscore
++ * keeps camelCase/prefixed selectors (`reactTag`, `sd_extendedObject`) while
++ * dropping the handful of generic single words.
++ */
++const isDistinctiveSelector = (selector: string): boolean => /[A-Z_]/.test(selector);
++
++const capitalize = (value: string): string =>
++  value ? value[0]!.toUpperCase() + value.slice(1) : value;
++
+ /**
+  * Category selectors are emitted as ` t -[Class(Category) selector]` lines
+  * by `nm`. We skip selectors on classes that are themselves being mangled
+@@ -219,13 +249,27 @@ const prefixSymbols = (prefix: string, symbols: string[]): string[] =>
+   symbols.map((sym) => `${sym}=${prefix}${sym}`);
+ 
+ /**
+- * Property setter/getter pairs need symmetric handling so that `setFoo:` →
+- * `set<Prefix>Foo:` and `foo` → `<Prefix>foo` both round-trip. Lifted from
+- * `CocoapodsMangle::Defines.prefix_selectors` in the gem.
++ * Turn a set of Objective-C category selectors into `#define`s, handling three
++ * things the naive `name=prefixname` rename gets wrong:
++ *
++ *  1. Property setters. For a property `foo`, the compiler derives the setter
++ *     selector by *capitalizing the first letter* of the property name and
++ *     prepending `set` (`setFoo:`). Once `foo` is renamed to `<prefix>foo`, the
++ *     derived setter is `set` + capitalize(`<prefix>foo`). So `setFoo` must map
++ *     to `set` + `Capitalize(prefix + getter)`, not `set<prefix>foo` (the gem's
++ *     version, whose lower-case `s`-after-`set` fails to compile any explicit
++ *     `[obj setFoo:…]` call).
++ *  2. Backing ivars. `@property foo` synthesizes an ivar `_foo`; renaming the
++ *     property to `<prefix>foo` makes the ivar `_<prefix>foo`. Code that touches
++ *     the ivar directly (`_reactSubviews`) needs a matching `_foo=_<prefix>foo`
++ *     rename or it references an ivar that no longer exists.
++ *  3. Distinctiveness. Generic single-word selectors are dropped as a pair with
++ *     their setter so a property is either fully renamed or not at all.
+  */
+ const prefixSelectors = (prefix: string, selectors: string[]): string[] => {
+   const remaining = new Set(selectors);
+   const defines: string[] = [];
++  const ivarNames: string[] = [];
+ 
+   const setters = selectors.filter((sel) => /^set[A-Z]/.test(sel));
+   for (const setter of setters) {
+@@ -240,27 +284,65 @@ const prefixSelectors = (prefix: string, selectors: string[]): string[] => {
+     }
+     remaining.delete(setter);
+     remaining.delete(getter);
+-    defines.push(`${setter}=set${prefix}${getter}`);
+-    defines.push(`${getter}=${prefix}${getter}`);
++    // Drop the whole property when its name isn't distinctive, so the getter
++    // and setter never disagree about whether they were renamed.
++    if (!isDistinctiveSelector(getter)) {
++      continue;
++    }
++    const mangledGetter = `${prefix}${getter}`;
++    defines.push(`${getter}=${mangledGetter}`);
++    defines.push(`${setter}=set${capitalize(mangledGetter)}`);
++    ivarNames.push(getter);
+   }
+ 
+-  defines.push(...prefixSymbols(prefix, Array.from(remaining)));
++  const plain = Array.from(remaining).filter(isDistinctiveSelector);
++  defines.push(...prefixSymbols(prefix, plain));
++  // A plain getter-shaped selector may also back an ivar; setters never do.
++  ivarNames.push(...plain.filter((sel) => !/^set[A-Z]/.test(sel)));
++  defines.push(...ivarNames.map((name) => `_${name}=_${prefix}${name}`));
+   return defines;
+ };
+ 
+-const buildManglingDefines = async (prefix: string, binaries: string[]): Promise<string[]> => {
++interface ManglingDefines {
++  /** Plain C/C++ symbols — renamed in every language for link safety. */
++  constantDefines: string[];
++  /** Objective-C classes, selectors, and backing ivars — guarded by __OBJC__. */
++  objcDefines: string[];
++}
++
++const buildManglingDefines = async (
++  prefix: string,
++  binaries: string[]
++): Promise<ManglingDefines> => {
+   const allSymbolsGU = await runNm(binaries, '-gU');
+   const allSymbolsU = await runNm(binaries, '-U');
+ 
+   const classes = extractClasses(allSymbolsGU);
+-  const constants = extractConstants(allSymbolsGU);
+   const categorySelectors = extractCategorySelectors(allSymbolsU, classes);
+ 
+-  return [
+-    ...prefixSymbols(prefix, classes),
+-    ...prefixSymbols(prefix, constants),
+-    ...prefixSelectors(prefix, categorySelectors),
+-  ];
++  // Only Objective-C selectors are mangled. Two other symbol kinds were tried
++  // and can't work via a preprocessor `#define` in a Swift + clang-modules
++  // React Native / Expo graph:
++  //
++  //   - C/C++ symbols (e.g. Yoga's `YGConfigNew`): the declaration arrives
++  //     through a clang module, and `-include` prefix headers don't propagate
++  //     into a module's build context, so the call site is renamed but the
++  //     declaration isn't -> "call to undeclared function".
++  //   - Objective-C class names (`_OBJC_CLASS_$_RCTView`): these are *link*
++  //     symbols. The definition is compiled textually (so `-include` renames
++  //     it), but nearly every reference comes from Swift (whose source can't be
++  //     preprocessor-rewritten) or across a module boundary, keeping the
++  //     original name -> "Undefined symbol _OBJC_CLASS_$_RCTView" at link.
++  //
++  // Selectors are message-send names, not link symbols, and every source that
++  // uses them receives the same `-include`, so renaming them consistently can't
++  // produce an undeclared/undefined-symbol failure. `classes` is still
++  // extracted so extractCategorySelectors can skip categories on them, but no
++  // class defines are emitted.
++  return {
++    constantDefines: [],
++    objcDefines: prefixSelectors(prefix, categorySelectors),
++  };
+ };
+ 
+ /** Read the existing xcconfig (if any) and return its `MANGLED_SPECS_CHECKSUM` value. */
+@@ -273,28 +355,80 @@ const readExistingChecksum = (xcconfigPath: string): string | null => {
+   return match?.[1] ?? null;
+ };
+ 
++/**
++ * Render the renames as `#define OLD NEW` lines in a plain header rather than as
++ * `-D` flags on `GCC_PREPROCESSOR_DEFINITIONS`. Xcode exports every build
++ * setting verbatim into the environment of each script-phase `/bin/sh -c …`, so
++ * a large defines list (megabytes, in a big pod graph) overflows the kernel's
++ * combined argv+envp limit (`sysctl kern.argmax`, 1 MB) and *any* mangled target
++ * with a script phase fails with "unable to spawn process '/bin/sh' (Argument
++ * list too long)". A force-included header sidesteps that entirely — the
++ * command line only ever carries one short `-include <path>` flag.
++ *
++ * The Objective-C renames (classes, selectors, ivars) are wrapped in `__OBJC__`
++ * so they apply to `.m`/`.mm` but never to pure C/C++ translation units, whose
++ * identifiers (`std::atomic::load`, folly/hermes internals) must be left alone.
++ */
++const buildManglingHeader = (constantDefines: string[], objcDefines: string[]): string => {
++  const toLines = (defines: string[]): string =>
++    defines
++      .map((define) => {
++        const separator = define.indexOf('=');
++        return `#define ${define.slice(0, separator)} ${define.slice(separator + 1)}`;
++      })
++      .join('\n');
++
++  return `// This file is automatically generated by expo-brownfield any time the
++// pod dependency graph changes. Commit it alongside Podfile.lock.
++#ifndef EXPO_BROWNFIELD_MANGLE_H
++#define EXPO_BROWNFIELD_MANGLE_H
++
++// C / C++ / Objective-C symbols — renamed in every language for link safety.
++${toLines(constantDefines)}
++
++// Objective-C classes, selectors, and backing ivars. Guarded so pure C/C++
++// translation units are never rewritten.
++#ifdef __OBJC__
++${toLines(objcDefines)}
++#endif
++
++#endif
++`;
++};
++
+ const writeManglingXcconfig = (
+   xcconfigPath: string,
+-  defines: string[],
++  constantDefines: string[],
++  objcDefines: string[],
+   specsChecksum: string
+ ): void => {
++  // Write the header to the sandbox root (the `Pods` dir), whose path has no
++  // spaces, so the `-include` flag needs no fragile shell quoting — unlike the
++  // xcconfig's own "Target Support Files" directory.
++  const headerPath = path.join(
++    path.dirname(path.dirname(xcconfigPath)),
++    MANGLING_HEADER_FILE_NAME
++  );
++
+   const contents = `// This config file is automatically generated by expo-brownfield any time the
+ // pod dependency graph changes. Commit it alongside Podfile.lock.
+ 
+-${MANGLING_DEFINES_KEY} = ${defines.join(' ')}
++${MANGLING_HEADER_KEY} = ${headerPath}
+ 
+ // Used to skip rebuilding the mangling defines when the dependency graph hasn't changed.
+ ${MANGLED_SPECS_CHECKSUM_KEY} = ${specsChecksum}
+ `;
+   fs.mkdirSync(path.dirname(xcconfigPath), { recursive: true });
+   fs.writeFileSync(xcconfigPath, contents);
++  fs.writeFileSync(headerPath, buildManglingHeader(constantDefines, objcDefines));
+ };
+ 
+ /**
+- * Patch a per-pod xcconfig so it (1) `#include`s our mangling xcconfig and
+- * (2) appends `$(MANGLING_DEFINES)` to its `GCC_PREPROCESSOR_DEFINITIONS`.
+- * The transform is idempotent: re-running on an already-patched file leaves
+- * it unchanged.
++ * Patch a per-pod xcconfig so it (1) `#include`s our mangling xcconfig (which
++ * defines `MANGLING_HEADER`) and (2) force-includes that header via
++ * `OTHER_CFLAGS`. Only C-family flags are touched — matching the original
++ * `GCC_PREPROCESSOR_DEFINITIONS` scope and deliberately leaving Swift's clang
++ * importer alone. Idempotent: re-running on an already-patched file is a no-op.
+  */
+ const patchPodXcconfig = (podXcconfigPath: string, manglingXcconfigPath: string): void => {
+   if (!fs.existsSync(podXcconfigPath)) {
+@@ -307,17 +441,27 @@ const patchPodXcconfig = (podXcconfigPath: string, manglingXcconfigPath: string)
+     contents = `${includeLine}\n${contents}`;
+   }
+ 
+-  const definesRefRe = new RegExp(`\\$\\(${MANGLING_DEFINES_KEY}\\)`);
+-  if (!definesRefRe.test(contents)) {
+-    contents = contents.replace(
+-      /^(GCC_PREPROCESSOR_DEFINITIONS\s*=\s*[^\n]*)$/m,
+-      `$1 $(${MANGLING_DEFINES_KEY})`
+-    );
+-  }
++  contents = appendToSetting(contents, 'OTHER_CFLAGS', `-include "$(${MANGLING_HEADER_KEY})"`);
+ 
+   fs.writeFileSync(podXcconfigPath, contents);
+ };
+ 
++/**
++ * Append `tokens` to an existing `KEY = …` line, or add a fresh
++ * `KEY = $(inherited) tokens` line when the setting isn't present. No-op if the
++ * tokens are already there, so re-running `pod install` stays idempotent.
++ */
++const appendToSetting = (contents: string, key: string, tokens: string): string => {
++  if (contents.includes(tokens)) {
++    return contents;
++  }
++  const settingRe = new RegExp(`^(${key}\\s*=\\s*[^\\n]*)$`, 'm');
++  if (settingRe.test(contents)) {
++    return contents.replace(settingRe, `$1 ${tokens}`);
++  }
++  return `${contents}\n${key} = $(inherited) ${tokens}\n`;
++};
++
+ /**
+  * Entry point invoked by the Ruby shim during `pod install`. Responsibilities:
+  *  1. Build the pod targets to iphonesimulator so we have binaries to scan.
+@@ -338,9 +482,12 @@ export const runMangle = async (
+   );
+ 
+   const binaries = findBinariesToMangle(builtProductsDir);
+-  const defines = await buildManglingDefines(context.manglePrefix, binaries);
++  const { constantDefines, objcDefines } = await buildManglingDefines(
++    context.manglePrefix,
++    binaries
++  );
+ 
+-  writeManglingXcconfig(context.xcconfigPath, defines, context.specsChecksum);
++  writeManglingXcconfig(context.xcconfigPath, constantDefines, objcDefines, context.specsChecksum);
+ 
+   for (const podXcconfig of context.podXcconfigPaths) {
+     patchPodXcconfig(podXcconfig, context.xcconfigPath);
+@@ -356,4 +503,6 @@ export const __testing = {
+   extractConstants,
+   extractCategorySelectors,
+   prefixSelectors,
++  isDistinctiveSelector,
++  buildManglingHeader,
+ };
+diff --git a/plugin/build/ios/plugins/withBuildPropertiesPlugin.js b/plugin/build/ios/plugins/withBuildPropertiesPlugin.js
+index 066e4647505226b178b49f7530a31a3b87799e17..a9e0349c9c96987080e19e94cea07f2f59d76223 100644
+--- a/plugin/build/ios/plugins/withBuildPropertiesPlugin.js
++++ b/plugin/build/ios/plugins/withBuildPropertiesPlugin.js
+@@ -6,7 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
+ const expo_build_properties_1 = __importDefault(require("expo-build-properties"));
+ const withBuildPropertiesPlugin = (config, pluginConfig) => {
+     return (0, expo_build_properties_1.default)(config, {
+-        ios: { buildReactNativeFromSource: pluginConfig.buildReactNativeFromSource },
++        ios: { buildReactNativeFromSource: pluginConfig.buildReactNativeFromSource, usePrecompiledModules: pluginConfig.usePrecompiledModules },
+     });
+ };
+ exports.default = withBuildPropertiesPlugin;
+diff --git a/plugin/build/ios/utils/props.js b/plugin/build/ios/utils/props.js
+index 4e90c65357aac3798a17e053c8cbf7cab2dc6175..991b7c372fb7b5b35687c0d8f1cba68178d65bb4 100644
+--- a/plugin/build/ios/utils/props.js
++++ b/plugin/build/ios/utils/props.js
+@@ -8,6 +8,7 @@ const getPluginConfig = (props, config) => {
+         bundleIdentifier: validateBundleIdentifier(getBundleIdentifier(props, config, targetName), 'ios.bundleIdentifier'),
+         targetName,
+         buildReactNativeFromSource: props?.buildReactNativeFromSource ?? false,
++        usePrecompiledModules: props?.usePrecompiledModules ?? false,
+         multipleFrameworks: props?.multipleFrameworks ?? false,
+         hostProvidedFrameworks: validateHostProvidedFrameworks(props?.hostProvidedFrameworks),
+     };
+diff --git a/scripts/ios/mangle.rb b/scripts/ios/mangle.rb
+index 94fcf4fb0bba0db558cf7e6116093c643d94f5a7..df6ae36a2d248d989892281833d39e679d0e8446 100644
+--- a/scripts/ios/mangle.rb
++++ b/scripts/ios/mangle.rb
+@@ -14,8 +14,12 @@ require 'shellwords'
+ 
+ module ExpoBrownfield
+   module Mangle
++    # Bumped to 2: mangling is now emitted as a force-included header
++    # (`MANGLING_HEADER`) instead of inline `MANGLING_DEFINES`, so a project
++    # generated by an older version must regenerate even if its pod graph is
++    # unchanged. The checksum folds in VERSION, so bumping invalidates it.
+     NAME = 'expo-brownfield-mangle'.freeze
+-    VERSION = '1'.freeze
++    VERSION = '2'.freeze
+     MANGLED_SPECS_CHECKSUM_KEY = 'MANGLED_SPECS_CHECKSUM'.freeze
+ 
+     # Public entry point.
