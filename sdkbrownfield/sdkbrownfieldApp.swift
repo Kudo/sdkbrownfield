@@ -9,9 +9,11 @@ import SwiftUI
 
 @main
 struct sdkbrownfieldApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
+  @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
+
+  var body: some Scene {
+    WindowGroup {
+      ContentView()
     }
+  }
 }

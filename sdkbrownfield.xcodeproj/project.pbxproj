@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		83822E452FF650CB0044B2A5 /* Subapp1Package-release in Frameworks */ = {isa = PBXBuildFile; productRef = 83822E442FF650CB0044B2A5 /* Subapp1Package-release */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		835520EC2FF4438D00AE61C2 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +56,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				83822E452FF650CB0044B2A5 /* Subapp1Package-release in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -112,6 +117,7 @@
 			);
 			name = sdkbrownfield;
 			packageProductDependencies = (
+				83822E442FF650CB0044B2A5 /* Subapp1Package-release */,
 			);
 			productName = sdkbrownfield;
 			productReference = 835520DE2FF4438C00AE61C2 /* sdkbrownfield.app */;
@@ -195,6 +201,9 @@
 			);
 			mainGroup = 835520D52FF4438C00AE61C2;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				83822E432FF650CB0044B2A5 /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package-release" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 835520DF2FF4438C00AE61C2 /* Products */;
 			projectDirPath = "";
@@ -605,6 +614,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		83822E432FF650CB0044B2A5 /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package-release" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "sandboxes/subapp1/artifacts/Subapp1Package-release";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		83822E442FF650CB0044B2A5 /* Subapp1Package-release */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = "Subapp1Package-release";
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 835520D62FF4438C00AE61C2 /* Project object */;
 }

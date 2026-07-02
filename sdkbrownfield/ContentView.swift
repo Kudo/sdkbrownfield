@@ -6,19 +6,28 @@
 //
 
 import SwiftUI
+import subapp1brownfield
 
 struct ContentView: View {
-    var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
+  @State private var showReactNative = false
+
+  var body: some View {
+    VStack {
+      Image(systemName: "globe")
+        .imageScale(.large)
+        .foregroundStyle(.tint)
+      Text("Hello, world!")
+      Button("Open React Native") {
+        showReactNative = true
+      }
+      .fullScreenCover(isPresented: $showReactNative) {
+        ReactNativeView(moduleName: "main")
+      }
     }
+    .padding()
+  }
 }
 
 #Preview {
-    ContentView()
+  ContentView()
 }
