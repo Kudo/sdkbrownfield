@@ -7,7 +7,17 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		83822E452FF650CB0044B2A5 /* Subapp1Package-release in Frameworks */ = {isa = PBXBuildFile; productRef = 83822E442FF650CB0044B2A5 /* Subapp1Package-release */; };
+		83822E452FF650CB0044B2A5 /* Subapp1Package in Frameworks */ = {isa = PBXBuildFile; productRef = 83822E442FF650CB0044B2A5 /* Subapp1Package */; };
+		83DDE1F32FF69EB400A3B0CB /* ExpoModulesJSI in Frameworks */ = {isa = PBXBuildFile; productRef = 83DDE1F22FF69EB400A3B0CB /* ExpoModulesJSI */; };
+		83DDE1F52FF69EB400A3B0CB /* React in Frameworks */ = {isa = PBXBuildFile; productRef = 83DDE1F42FF69EB400A3B0CB /* React */; };
+		83DDE1F72FF69EB400A3B0CB /* ReactNativeDependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 83DDE1F62FF69EB400A3B0CB /* ReactNativeDependencies */; };
+		83DDE1F92FF69EB400A3B0CB /* hermesvm in Frameworks */ = {isa = PBXBuildFile; productRef = 83DDE1F82FF69EB400A3B0CB /* hermesvm */; };
+		83DDE1FB2FF69EB400A3B0CB /* subapp1brownfield in Frameworks */ = {isa = PBXBuildFile; productRef = 83DDE1FA2FF69EB400A3B0CB /* subapp1brownfield */; };
+		83E21F9F2FF6A0980002DB3B /* ExpoModulesJSI in Frameworks */ = {isa = PBXBuildFile; productRef = 83E21F9E2FF6A0980002DB3B /* ExpoModulesJSI */; };
+		83E21FA12FF6A0980002DB3B /* React in Frameworks */ = {isa = PBXBuildFile; productRef = 83E21FA02FF6A0980002DB3B /* React */; };
+		83E21FA32FF6A0980002DB3B /* ReactNativeDependencies in Frameworks */ = {isa = PBXBuildFile; productRef = 83E21FA22FF6A0980002DB3B /* ReactNativeDependencies */; };
+		83E21FA52FF6A0980002DB3B /* hermesvm in Frameworks */ = {isa = PBXBuildFile; productRef = 83E21FA42FF6A0980002DB3B /* hermesvm */; };
+		83E21FA72FF6A0980002DB3B /* subapp1brownfield in Frameworks */ = {isa = PBXBuildFile; productRef = 83E21FA62FF6A0980002DB3B /* subapp1brownfield */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -56,7 +66,17 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				83822E452FF650CB0044B2A5 /* Subapp1Package-release in Frameworks */,
+				83DDE1F72FF69EB400A3B0CB /* ReactNativeDependencies in Frameworks */,
+				83DDE1F52FF69EB400A3B0CB /* React in Frameworks */,
+				83822E452FF650CB0044B2A5 /* Subapp1Package in Frameworks */,
+				83DDE1F32FF69EB400A3B0CB /* ExpoModulesJSI in Frameworks */,
+				83E21FA12FF6A0980002DB3B /* React in Frameworks */,
+				83E21FA72FF6A0980002DB3B /* subapp1brownfield in Frameworks */,
+				83DDE1F92FF69EB400A3B0CB /* hermesvm in Frameworks */,
+				83E21FA32FF6A0980002DB3B /* ReactNativeDependencies in Frameworks */,
+				83E21F9F2FF6A0980002DB3B /* ExpoModulesJSI in Frameworks */,
+				83DDE1FB2FF69EB400A3B0CB /* subapp1brownfield in Frameworks */,
+				83E21FA52FF6A0980002DB3B /* hermesvm in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -117,7 +137,17 @@
 			);
 			name = sdkbrownfield;
 			packageProductDependencies = (
-				83822E442FF650CB0044B2A5 /* Subapp1Package-release */,
+				83822E442FF650CB0044B2A5 /* Subapp1Package */,
+				83DDE1F22FF69EB400A3B0CB /* ExpoModulesJSI */,
+				83DDE1F42FF69EB400A3B0CB /* React */,
+				83DDE1F62FF69EB400A3B0CB /* ReactNativeDependencies */,
+				83DDE1F82FF69EB400A3B0CB /* hermesvm */,
+				83DDE1FA2FF69EB400A3B0CB /* subapp1brownfield */,
+				83E21F9E2FF6A0980002DB3B /* ExpoModulesJSI */,
+				83E21FA02FF6A0980002DB3B /* React */,
+				83E21FA22FF6A0980002DB3B /* ReactNativeDependencies */,
+				83E21FA42FF6A0980002DB3B /* hermesvm */,
+				83E21FA62FF6A0980002DB3B /* subapp1brownfield */,
 			);
 			productName = sdkbrownfield;
 			productReference = 835520DE2FF4438C00AE61C2 /* sdkbrownfield.app */;
@@ -202,7 +232,7 @@
 			mainGroup = 835520D52FF4438C00AE61C2;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				83822E432FF650CB0044B2A5 /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package-release" */,
+				83E21F9D2FF6A0980002DB3B /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 835520DF2FF4438C00AE61C2 /* Products */;
@@ -616,16 +646,56 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		83822E432FF650CB0044B2A5 /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package-release" */ = {
+		83E21F9D2FF6A0980002DB3B /* XCLocalSwiftPackageReference "sandboxes/subapp1/artifacts/Subapp1Package" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = "sandboxes/subapp1/artifacts/Subapp1Package-release";
+			relativePath = sandboxes/subapp1/artifacts/Subapp1Package;
 		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		83822E442FF650CB0044B2A5 /* Subapp1Package-release */ = {
+		83822E442FF650CB0044B2A5 /* Subapp1Package */ = {
 			isa = XCSwiftPackageProductDependency;
-			productName = "Subapp1Package-release";
+			productName = Subapp1Package;
+		};
+		83DDE1F22FF69EB400A3B0CB /* ExpoModulesJSI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ExpoModulesJSI;
+		};
+		83DDE1F42FF69EB400A3B0CB /* React */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = React;
+		};
+		83DDE1F62FF69EB400A3B0CB /* ReactNativeDependencies */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ReactNativeDependencies;
+		};
+		83DDE1F82FF69EB400A3B0CB /* hermesvm */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = hermesvm;
+		};
+		83DDE1FA2FF69EB400A3B0CB /* subapp1brownfield */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = subapp1brownfield;
+		};
+		83E21F9E2FF6A0980002DB3B /* ExpoModulesJSI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ExpoModulesJSI;
+		};
+		83E21FA02FF6A0980002DB3B /* React */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = React;
+		};
+		83E21FA22FF6A0980002DB3B /* ReactNativeDependencies */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ReactNativeDependencies;
+		};
+		83E21FA42FF6A0980002DB3B /* hermesvm */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = hermesvm;
+		};
+		83E21FA62FF6A0980002DB3B /* subapp1brownfield */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = subapp1brownfield;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
